@@ -11,7 +11,7 @@ function cohort(){
  const amounts=new Map(d.amounts.map(a=>[a.uid,a.cents]))
  const costs=new Map(d.economics.map(a=>[a.client,a]))
  return d.clients.filter(c=>d.bots.find(b=>b.id===c.bot_id)?.kind===(filters.kind||'demo')).map(c=>{
-  const ev=eventsFor(c),day=ev.find(e=>e.kind==='start')?.day.slice(0,10)
+  const ev=eventsFor(c),start=ev.filter(e=>e.kind==='start').map(e=>Date.parse(e.day)).sort((a,b)=>a-b)[0],day=start==null?'':new Date(start+(filters.zone==='MSK'?10800000:0)).toISOString().slice(0,10)
   const utm=[c.source,c.medium,c.campaign,c.term,c.creative].map(t=>t||'—').join(' / ')
   const funds=ev.filter(e=>['ftd','repeat'].includes(e.kind))
   const deposit=funds.every(e=>amounts.has(e.uid))?funds.reduce((s,e)=>s+amounts.get(e.uid),0):null
@@ -25,7 +25,7 @@ function aggregate(items){
  total.repeats=items.reduce((s,r)=>s+r.ev.filter(e=>e.kind==='repeat').length,0)
  for(const [key,from,to] of [['sj','start','join'],['jl','join','in'],['lr','in','reg'],['rf','reg','ftd'],['sl','start','in'],['sf','start','ftd'],['fr','ftd','repeat']]){
   const base=items.filter(r=>has(r,from))
-  total[key]=base.length?100*base.filter(r=>has(r,to)).length/base.length:null
+  total[key]=base.length?100*base.filter(r=>ordered(r.ev,from,to)).length/base.length:null
  }
  for(const key of ['deposit','spend','revenue'])total[key]=items.length&&items.every(r=>r[key]!=null)?items.reduce((s,r)=>s+r[key],0):null
  total.cost=total.ftd&&total.spend!=null?total.spend/total.ftd:null
@@ -62,7 +62,7 @@ function analyticsAction(op){
   if(selected.has(r.name))selected.delete(r.name);else selected.add(r.name)
   if(!selected.size)only=false
  }else{
-  const date=n=>new Date(Date.now()-86400000*n).toISOString().slice(0,10)
+  const date=n=>new Date(Date.now()+($('#period [name=zone]').value==='MSK'?10800000:0)-86400000*n).toISOString().slice(0,10)
   filters={...Object.fromEntries(new FormData($('#period'))),since:op==='all'?'':date(Number(op)),until:op==='all'?'':date(op==='1'?1:0)}
   selected.clear();only=false
  }
@@ -85,14 +85,14 @@ function stats(){
  const options=(k,title,values)=>choice(k,[['',title],...[...new Set(values)].filter(Boolean).map(v=>[v,v])],filters[k])
  return `<article class="dashboard"><div class="line"><h1>Воронка привлечения</h1>
  ${[['0','Сегодня'],['1','Вчера'],['6','7 дней'],['29','30 дней'],['all','Всё время']].map(([n,t])=>btn('chart-'+n,t,'quiet')).join('')}${btn('update','Обновить')}</div>
- <form class="line" data-op="filter" id="period">
+ <form class="line" data-op="filter" id="period">${choice('zone',[['UTC','UTC'],['MSK','МСК']],filters.zone)}
  ${choice('kind',[['demo','Демоботы'],['telegram','Telegram · тестовые входящие']],filters.kind)}
  ${options('bot','Все боты',d.bots.filter(b=>b.kind===(filters.kind||'demo')).map(b=>b.label))}
  ${options('source','Все источники',d.clients.map(c=>c.source))}
  ${options('campaign','Все кампании',d.clients.map(c=>c.campaign))}
  ${options('owner','Все сотрудники',d.clients.map(c=>c.owner||'Без менеджера'))}
  <label>Группировка ${choice('by',Object.entries(dimensions),key)}</label>${dates(filters)}<button class="primary">Применить</button></form>
- <small>Диалоги по дню первого старта в UTC. Один человек в разных ботах учитывается отдельно. Все последующие события этих клиентов до текущего момента. Только тестовые данные.</small>
+ <small>Диалоги по дню первого старта (${filters.zone==="MSK"?"МСК":"UTC"}). Один человек в разных ботах учитывается отдельно. Все последующие события этих клиентов до текущего момента. Только тестовые данные.</small>
  <p>Уникальных Telegram ID · ${people}  /  диалогов со стартом · ${chosen.length}</p><div class="cards">${Object.entries({...counts,sf:rates.sf}).map(([k,t])=>`<div class="box"><small>${t}</small><b>${fmt(k,totals[k])}</b></div>`).join('')}</div>
  <div class="pair"><div class="viz"><h3>Динамика по дате старта</h3><small>Старты и клиенты с FTD</small><div class="bars">
  ${daily.map(r=>`<div><small>${r.name}</small><span class="bar" style="width:${r.starts/max*100}%"><i style="width:${r.ftd/r.starts*100}%"></i></span><b>${r.starts} / ${r.ftd}</b></div>`).join('')||'Нет данных'}</div></div>

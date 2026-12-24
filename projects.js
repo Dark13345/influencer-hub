@@ -14,13 +14,13 @@ function portfolioTotals(records){
   const active=records.filter(r=>r.starts)
   totals[k]=active.length&&active.every(r=>r[k]!=null)?active.reduce((s,r)=>s+r[k],0):null
  }
- totals.sf=totals.starts?100*totals.ftd/totals.starts:null
+ totals.sf=totals.starts?100*records.reduce((a,r)=>a+(r.groups?r.groups.reduce((n,g)=>n+g.o_sf,0):r.o_sf),0)/totals.starts:null
  totals.roi=totals.spend>0&&totals.revenue!=null?100*(totals.revenue-totals.spend)/totals.spend:null
  return totals
 }
 
-const periodDates=n=>{
- const today=Date.now()
+const periodDates=(n,zone=reportFilters.zone)=>{
+ const today=Date.now()+(zone==='MSK'?10800000:0)
  const day=offset=>new Date(today-86400000*offset).toISOString().slice(0,10)
  return {since:day(n),until:day(n===1?1:0)}
 }
@@ -32,7 +32,7 @@ function resetReport(){
  checks.clear();isolated=false
 }
 function calculateRates(row){
- for(const [k,[num,den]] of Object.entries(ratios))row[k]=row[den]?100*row[num]/row[den]:null
+ for(const [k,[num,den]] of Object.entries(ratios))row[k]=row[den]?100*row['o_'+k]/row[den]:null
  return row
 }
 function dashboardRows(){
@@ -48,6 +48,7 @@ function dashboardView(){
  const shown=isolated&&chosen.length?chosen:all
  const totals=chosen.length?chosen:all
  const sum=portfolioTotals(totals)
+ for(const k of Object.keys(ratios))sum['o_'+k]=totals.reduce((n,r)=>n+(r['o_'+k]||0),0)
  for(const k of ['join_lead','lead_reg','reg_ftd'])sum[k]=totals.reduce((n,r)=>n+r[k],0)
  calculateRates(sum)
  if(sortKey)shown.sort((a,b)=>{
@@ -62,13 +63,13 @@ function dashboardView(){
  const report=`<section class="partner">
  <form class="partner-head" data-op="portfolio">
  <h1><span aria-hidden="true">📊</span> Partner Dashboard</h1>
- <div class="range"><input aria-label="Начало периода" type="date" name="since" value="${esc(f.since||'')}"> — <input aria-label="Конец периода" type="date" name="until" value="${esc(f.until||'')}"></div>
+ <div class="range">${choice('zone',[['UTC','UTC'],['MSK','МСК']],f.zone)}<input aria-label="Начало периода" type="date" name="since" value="${esc(f.since||'')}"> — <input aria-label="Конец периода" type="date" name="until" value="${esc(f.until||'')}"></div>
  <div class="quick">${[[0,'Сегодня'],[1,'Вчера'],[6,'Неделя'],[30,'Месяц']].map(([n,t])=>`<button type="button" data-days="${n}">${t}</button>`).join('')}</div>
  <button class="reload">↻ &nbsp;Обновить</button>
  </form>
  <div class="cards partner-cards">${Object.entries({...funnelMetrics,sf:'Старт → FTD'}).map(([k,t])=>`<div><span>${t}</span><b>${fmt(k,sum[k])}</b></div>`).join('')}</div>
- <div class="report-meta">${false?choice('kind',[['demo','Демоботы'],['telegram','Telegram · тестовые входящие']],f.kind).replace('<select ','<select id="reportKind" aria-label="Тип ботов" '):''}
- <small>${f.kind==='telegram'?'Тестовый приём Telegram · события брокера не подключены':'Демо · регистрации и FTD смоделированы'} · Первый старт в UTC · Лид — диалог с обращением</small>
+ <div class="report-meta"><label>UTM <input type="range" min="170" max="600" step="10" id="utmSize" value="${Number(localStorage.getItem('contact:utmWidth')||300)}"></label>${false?choice('kind',[['demo','Демоботы'],['telegram','Telegram · тестовые входящие']],f.kind).replace('<select ','<select id="reportKind" aria-label="Тип ботов" '):''}
+ <small>${f.kind==='telegram'?'Тестовый приём Telegram · события брокера не подключены':'Демо · регистрации и FTD смоделированы'} · Первый старт · ${f.zone==="MSK"?"МСК":"UTC"} · Лид — диалог с обращением</small>
  ${chosen.length?`<b>${selectedLabel}</b><button data-pick="limit">${isolated?'Все строки':'Только выбранные'}</button><button data-pick="reset">Сбросить выбор</button>`:''}</div>
  <div class="matrix" tabindex="0" aria-label="Статистика по проектам и UTM"><table>
  <thead><tr><th rowspan="2"><input type="checkbox" aria-label="Выбрать все строки" id="pickAll" ${shown.length&&shown.every(r=>checks.has(r.key))?'checked':''} ${!shown.length?'disabled':''}></th>
@@ -76,7 +77,7 @@ function dashboardView(){
  <tr>${Object.entries(funnelRates).map(([k,t])=>header(k,t,1)).join('')}</tr></thead>
  <tbody>${shown.map(r=>`<tr class="${checks.has(r.key)?'marked':''}"><td><input aria-label="Выбрать ${esc(r.name+' '+r.utm)}" type="checkbox" data-row="${esc(r.key)}" ${checks.has(r.key)?'checked':''}></td><td>${btn('workspace-'+r.id,r.name,'project-tag')}</td><td><span class="utm-tag" title="${esc(r.full)}">${esc(r.utm)}</span></td>${values(r)}</tr>`).join('')||'<tr><td colspan="14">За этот период стартов нет. Измените даты.</td></tr>'}</tbody>
  <tfoot><tr><td colspan="3">${selectedLabel}</td>${values(sum)}</tr></tfoot></table></div>
- <small>UTM по первому входу · источник / канал / кампания / ключ / материал. Конверсии учитывают диалоги с обоими событиями. Прочерк означает, что базы для расчёта нет.</small>
+ <small>UTM по первому входу · источник / канал / кампания / ключ / материал. Переход засчитан, если первое событие второго этапа было позже первого события исходного этапа. Обновление каждый час. Прочерк означает, что базы для расчёта нет.</small>
  </section>`
  return report
 }
@@ -91,6 +92,7 @@ function redrawReport(){
 document.addEventListener('change',e=>{
  const el=e.target
  if(!el.closest('.partner'))return
+ if(el.name==='zone'){handle('portfolio',Object.fromEntries(new FormData(el.form)));return}
  if(el.id==='reportKind'){handle('portfolio',{...reportFilters,kind:el.value});return}
  if(el.dataset.row){
   if(el.checked)checks.add(el.dataset.row)
@@ -105,7 +107,7 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('.partner button')
  if(!el)return
  const {days,sort,pick}=el.dataset
- if(days){handle('portfolio',{...reportFilters,...periodDates(+days)});return}
+ if(days){handle('portfolio',{...reportFilters,zone:$('.partner-head [name=zone]').value,...periodDates(+days,$('.partner-head [name=zone]').value)});return}
  if(sort){sortDir=sortKey===sort?-sortDir:['utm','name'].includes(sort)?1:-1;sortKey=sort}
  else if(pick==='reset')resetReport()
  else if(pick==='limit')isolated=!isolated
@@ -131,7 +133,7 @@ async function switchWorkspace(pid){
  const next=await api('/state?project='+pid,null,true)
  resetWorkspace()
  currentProject=pid
- d=next
+ d=next;recall()
  showSession()
 }
 document.addEventListener('change',e=>{

@@ -12,7 +12,7 @@ async function refresh(){
  try{d=await api('/state')}
  catch(e){if(e.message!='Войдите заново')throw e;d={}}
  if(!d.name){document.body.classList.remove('crm-mode');$('#botpick')?.remove();currentProject=0;resetWorkspace()}
- else currentProject=d.project
+ else {if(currentProject!==d.project){currentProject=d.project;recall()}}
  if(d.pilot&&!filters.kind)filters.kind='telegram'
  if(d.pilot&&!reportFilters.kind)reportFilters.kind='telegram'
  if(tab===7&&d.ownerAccess){
@@ -31,25 +31,27 @@ function showSession(){
  render()
 }
 function render(){
- if(d.level==='sales')tab=0
+ if(d.level==='sales'||(onlyView()||d.restricted)&&tab>1)tab=0
  if(botScope&&!d.bots.some(b=>String(b.id)===botScope))botScope=''
  if(!d.clients.some(c=>c.id===id&&scoped(c)))id=d.clients.find(scoped)?.id||0
- $('#nav').innerHTML=['CRM','Аналитика','Публикации','Очередь','Команда','ИИ-продавец','Боты','Дашборд'].slice(0,d.level==='sales'?1:d.ownerAccess?8:6).map((t,i)=>btn('tab'+i,t,i===tab?'primary':'')).join('')+'<span id="notice"></span>'
+ $('#nav').innerHTML=['CRM','Аналитика','Публикации','Очередь','Команда','ИИ-продавец','Боты','Дашборд'].slice(0,d.level==='sales'?1:onlyView()||d.restricted?2:d.ownerAccess?8:6).map((t,i)=>btn('tab'+i,t,i===tab?'primary':'')).join('')+'<span id="notice"></span>'
  crmChrome()
  $('#screen').innerHTML=[crm,stats,posts,queueView,staff,sellerView,botPanel,projectView][tab]()
+ updateBadge()
+ if([1,7].includes(tab))reportUpdated=Date.now()
  if(!tab){list();if($('.log'))$('.log').scrollTop=999999}
 }
 function crm(){
  const c=d.clients.find(x=>x.id===id),ev=d.events.filter(x=>x.client===id)
  if(!c)return '<div class="desk">'+sidebar()+'<article class="blank">Нет доступных чатов</article></div>'
- const bot=d.bots.find(b=>b.id===c.bot_id),live=d.pilot&&bot.polling,can=bot.active&&(d.level!=='sales'||c.owner===d.name)
+ const bot=d.bots.find(b=>b.id===c.bot_id),live=d.pilot&&bot.polling,can=!onlyView()&&bot.active&&(d.level!=='sales'||c.owner===d.name)
  return `<div class="desk ${crmCollapsed?'folded':''}">${sidebar()}${chatHeader(c,bot,can)}
  <article class="conversation">
  <div class="log">${timeline(ev)}</div>
  <div class="composer">
-  ${can&&c.mode==='human'?live?'<form data-op="send_test"><textarea required name="body" placeholder="Ответ в тестовый Telegram"></textarea><button class="primary">Отправить в Telegram</button></form>':'<form data-op="out"><textarea name="body" required placeholder="Ответ сотрудника"></textarea><button class="primary">Записать ответ</button> <button type="button" data-a="link">Ссылка на регистрацию</button></form>':''}
+  ${can&&!c.blocked&&c.mode==='human'?live?'<form data-op="send_test"><textarea required name="body" placeholder="Ответ в тестовый Telegram"></textarea><button class="primary">Отправить в Telegram</button></form>':'<form data-op="out"><textarea name="body" required placeholder="Ответ сотрудника"></textarea><button class="primary">Записать ответ</button> <button type="button" data-a="link">Ссылка на регистрацию</button></form>':''}
  ${can&&c.mode!=='stop'?btn('stop','Отказ клиента','quiet'):''}
- ${bot.active&&bot.kind==='demo'&&d.level!=='sales'?`<details id="sim"><summary>Симулятор клиента и событий</summary>
+ ${!onlyView()&&!c.blocked&&bot.active&&bot.kind==='demo'&&d.level!=='sales'?`<details id="sim"><summary>Симулятор клиента и событий</summary>
  <form data-op="in"><input name="body" placeholder="Сообщение клиента" required><button>Добавить сообщение</button></form><br>
  <div class="line">${['click','join','reg','ftd','repeat'].map(k=>btn(k,kinds[k])).join('')}</div>
  <input id="amount" placeholder="Сумма следующего депозита в USD"></details>`:''}</div></article>
@@ -80,7 +82,7 @@ async function handle(op,values={}){
  try{
  if(op.startsWith('seller-')){await sellerAction(op.slice(7),values);return}
  if(sellerDirty&&tab===5&&op!=='logout'&&op!=='theme'&&!confirm('Выйти из редактора без сохранения черновика?'))return
- if(op==='logout'){location.reload();return}
+ if(op==='logout'){sessionStorage.removeItem(memoryKey('inbox'));location.reload();return}
  if(op.startsWith('workspace-')){await switchWorkspace(Number(op.slice(10)));return}
  if(op==='createProject'){const project=await api('/projects/create',values);await switchWorkspace(project.id);tab=7;await refresh();return}
  if(op==='settings'){await api('/projects/settings',values);await refresh();$('#notice').textContent='Настройки сохранены';return}
@@ -91,7 +93,7 @@ async function handle(op,values={}){
  }
  if(op==='send_test'&&!confirm('Отправить этот ответ в выбранный тестовый чат Telegram?'))return
  if(op==='profileToggle'){
-  crmCollapsed=!crmCollapsed
+  crmCollapsed=!crmCollapsed;remember()
   $('.desk').classList.toggle('folded',crmCollapsed)
   $('[data-a=profileToggle]').setAttribute('aria-expanded',!crmCollapsed)
   if(!crmCollapsed&&matchMedia('(max-width:980px)').matches)$('.profile').scrollIntoView()
@@ -109,9 +111,10 @@ async function handle(op,values={}){
  if(op==='theme'){document.body.classList.toggle('dark');sessionStorage.setItem('dark',document.body.classList.contains('dark'));return}
  if(op==='copy'){await navigator.clipboard.writeText($('.log').innerText);$('#notice').textContent='Диалог скопирован';return}
  if(op==='update'){await refresh();return}
- if(op==='clearInbox'){query='';group='all';inbox={};render();return}
- if(op==='inbox'){inbox=values;render();return}
- if(op.startsWith('group-')){group=op.slice(6);render();return}
+ if(op==='inbox'&&values.since&&values.until&&values.since>values.until)throw Error('Проверьте даты')
+ if(op==='clearInbox'){query='';group='all';inbox={};remember();render();return}
+ if(op==='inbox'){inbox=values;remember();render();return}
+ if(op.startsWith('group-')){group=op.slice(6);remember();render();return}
  if(op.startsWith('chart-')){analyticsAction(op.slice(6));return}
  if(['repeat','ftd'].includes(op))values.amount=$('#amount')?.value
  if(op.startsWith('section-')){section=op.slice(8);render();return}
@@ -143,6 +146,12 @@ document.onsubmit=e=>{
   const {origin,mid,dest,revision}=d.posts[f.dataset.index]
   Object.assign(v,{origin,mid,dest,revision})
  }
+ if(f.dataset.op==='scope'){
+  v.ids=v.allBots?null:new FormData(f).getAll('allowedBot').map(Number)
+  if(!confirm('Сохранить доступ? Чаты исключённых ботов станут свободными.'))return
+ }
+ if(f.dataset.op==='inbox')v.tags=new FormData(f).getAll('tag').filter(Boolean)
+ if(f.dataset.op==='assign'&&v.previous&&v.target&&v.previous!==v.target){handle('offer',v);return}
  handle(f.dataset.op,v)
 }
 document.body.classList.toggle('crm-light',sessionStorage.getItem('crmLight')==='true')
