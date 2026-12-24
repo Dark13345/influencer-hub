@@ -29,7 +29,21 @@ async function api(url,v){
  if(url.startsWith('/state'))return url.includes('?')?spaces[Number(url.split('=')[1])-1]:w
  if(url==='/projects/report'){
   const prev=[d,filters]
-  try{return spaces.map(s=>{d=s;filters=v;return {...sample.projects[s.project-1],...aggregate(cohort())}})}
+  try{return spaces.map(s=>{
+   d=s;filters=v
+   const items=cohort(),rows=new Map()
+   for(const item of items){
+    const {source,medium,campaign,term,creative}=item.c
+    const tags={source,medium,campaign,term,creative},key=JSON.stringify(tags)
+    if(!rows.has(key))rows.set(key,{tags,list:[]})
+    rows.get(key).list.push(item)
+   }
+   const groups=Array.from(rows.values(),({tags,list})=>{
+    const both=(a,b)=>list.filter(r=>[a,b].every(k=>r.ev.some(e=>e.kind===k))).length
+    return {...tags,...aggregate(list),join_lead:both('join','in'),lead_reg:both('in','reg'),reg_ftd:both('reg','ftd')}
+   })
+   return {...sample.projects[s.project-1],...aggregate(items),groups}
+  })}
   finally{[d,filters]=prev}
  }
  if(url==='/seller/preview')return previewReply(v)

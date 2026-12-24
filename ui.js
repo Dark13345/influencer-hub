@@ -15,7 +15,11 @@ async function refresh(){
  else currentProject=d.project
  if(d.pilot&&!filters.kind)filters.kind='telegram'
  if(d.pilot&&!reportFilters.kind)reportFilters.kind='telegram'
- if(tab===7&&d.ownerAccess)portfolio=await api('/projects/report',reportFilters)
+ if(tab===7&&d.ownerAccess){
+  if(reportFilters.since===undefined)Object.assign(reportFilters,periodDates(30))
+  portfolio=await api('/projects/report',reportFilters)
+  resetReport()
+ }
  showSession()
 }
 function showSession(){
@@ -30,7 +34,7 @@ function render(){
  if(d.level==='sales')tab=0
  if(botScope&&!d.bots.some(b=>String(b.id)===botScope))botScope=''
  if(!d.clients.some(c=>c.id===id&&scoped(c)))id=d.clients.find(scoped)?.id||0
- $('#nav').innerHTML=['Диалоги','Воронка','Публикации','Очередь','Команда','ИИ-продавец','Боты','Проекты'].slice(0,d.level==='sales'?1:d.ownerAccess?8:6).map((t,i)=>btn('tab'+i,t,i===tab?'primary':'')).join('')+'<span id="notice"></span>'
+ $('#nav').innerHTML=['CRM','Аналитика','Публикации','Очередь','Команда','ИИ-продавец','Боты','Дашборд'].slice(0,d.level==='sales'?1:d.ownerAccess?8:6).map((t,i)=>btn('tab'+i,t,i===tab?'primary':'')).join('')+'<span id="notice"></span>'
  $('#screen').innerHTML=[crm,stats,posts,queueView,staff,sellerView,botPanel,projectView][tab]()
  if(!tab){list();if($('.log'))$('.log').scrollTop=999999}
 }
@@ -76,7 +80,11 @@ async function handle(op,values={}){
  if(op.startsWith('workspace-')){await switchWorkspace(Number(op.slice(10)));return}
  if(op==='createProject'){const project=await api('/projects/create',values);await switchWorkspace(project.id);tab=7;await refresh();return}
  if(op==='settings'){await api('/projects/settings',values);await refresh();$('#notice').textContent='Настройки сохранены';return}
- if(op==='portfolio'){reportFilters=values;await refresh();return}
+ if(op==='portfolio'){
+  if(values.since&&values.until&&values.since>values.until)throw Error('Начало периода позже окончания')
+  reportFilters={...reportFilters,...values}
+  await refresh();return
+ }
  if(op==='send_test'&&!confirm('Отправить этот ответ в выбранный тестовый чат Telegram?'))return
  if(op==='theme'){document.body.classList.toggle('dark');sessionStorage.setItem('dark',document.body.classList.contains('dark'));return}
  if(op==='copy'){await navigator.clipboard.writeText($('.log').innerText);$('#notice').textContent='Диалог скопирован';return}
@@ -117,4 +125,5 @@ document.onsubmit=e=>{
  handle(f.dataset.op,v)
 }
 document.body.classList.toggle('dark',sessionStorage.getItem('dark')==='true')
+if(location.hash==='#dashboard')tab=7
 refresh().catch(fail)
